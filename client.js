@@ -1129,6 +1129,168 @@ window.__ModuleLoader__.load({
     }
     })()
 
+    // 连接器整组折叠：官方连接器、自定义服务器各一组独立箭头，互不影响。
+    const connectorFold = (function () {
+    return {
+      inject: [],
+      apply(ctx) {
+        void ctx
+        if (typeof document === 'undefined') return
+        const TOGGLE_ATTR = 'data-dshpc-connector-toggle'
+      const STYLE_ID = 'dsh-plugin-categories:connector-fold-style'
+      const SECTIONS = [
+        { key: 'official', selector: 'section[data-connectors]', lsKey: 'dsh-plugin-categories:connector-collapsed' },
+        { key: 'custom', selector: 'section[data-custom-servers]', lsKey: 'dsh-plugin-categories:custom-servers-collapsed' },
+      ]
+      const CSS = [
+        '.' + TOGGLE_ATTR + ' {display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;margin-right:6px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:inherit;opacity:.75;cursor:pointer;transition:transform .16s ease,opacity .12s ease,background .12s ease}',
+        '.' + TOGGLE_ATTR + ':hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(120,120,120,.12))}',
+        '.' + TOGGLE_ATTR + ':focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,#4a90ff);outline-offset:1px;opacity:1}',
+        '.' + TOGGLE_ATTR + '[aria-expanded="true"]{transform:rotate(90deg)}',
+        '.' + TOGGLE_ATTR + '[aria-expanded="false"]{transform:rotate(0deg)}',
+        '@media (prefers-reduced-motion:reduce){.' + TOGGLE_ATTR + '{transition:none}}',
+      ].join('\n')
+      const isEn = /^en/iu.test(String(document.documentElement.getAttribute('lang') ?? navigator.language ?? 'zh'))
+      const t = {
+        official: isEn ? { expand: 'Expand official connectors', collapse: 'Collapse official connectors' } : { expand: '展开官方连接器', collapse: '收起官方连接器' },
+        custom: isEn ? { expand: 'Expand custom MCP servers', collapse: 'Collapse custom MCP servers' } : { expand: '展开自定义服务器', collapse: '收起自定义服务器' },
+      }
+      const collapsed = { official: false, custom: false }
+      let loaded = false
+      let disposed = false
+      let observer = null
+      let scanTimer = null
+      let saveTimer = null
+      let queued = false
+      const warn = (msg, error) => { try { console.warn('[dsh-plugin-categories] ' + msg + (error ? ': ' + (error instanceof Error ? error.message : String(error)) : '')) } catch {} }
+
+      function readLocal() {
+        for (const def of SECTIONS) {
+          try { collapsed[def.key] = localStorage.getItem(def.lsKey) === '1' } catch { collapsed[def.key] = false }
+        }
+      }
+      function persist(key) {
+        const def = SECTIONS.find(s => s.key === key)
+        if (def !== undefined) { try { localStorage.setItem(def.lsKey, collapsed[key] ? '1' : '0') } catch {} }
+        if (saveTimer !== null) return
+        saveTimer = setTimeout(() => { saveTimer = null }, 180)
+      }
+      function sections() {
+        const found = []
+        for (const def of SECTIONS) {
+          const section = document.querySelector(def.selector)
+          if (section !== null) found.push({ def, section })
+        }
+        return found
+      }
+      function headingOf(section) {
+        return section.querySelector('[class*="_headingRow"]') ??
+          section.querySelector('[class*="_heading"]') ??
+          (section.firstElementChild instanceof HTMLElement ? section.firstElementChild : null)
+      }
+      function listOf(section) {
+        for (const child of section.children) {
+          if (child instanceof HTMLElement && child.tagName === 'UL') return child
+        }
+        return null
+      }
+      function apply() {
+        for (const { def, section } of sections()) {
+        let head = headingOf(section)
+        if (head === null && def.key === 'custom') {
+          const h = section.querySelector('h3') ?? section.firstElementChild
+          if (h instanceof HTMLElement) {
+            head = document.createElement('div')
+            head.className = 'dshpc-custom-server-heading'
+            section.insertBefore(head, h)
+            head.appendChild(h)
+            for (const sib of Array.from(section.children)) {
+              if (sib !== head && sib !== listOf(section) && sib.tagName === 'BUTTON') head.appendChild(sib)
+            }
+          }
+        }
+        if (head === null) continue
+        let toggle = head.querySelector('[' + TOGGLE_ATTR + ']')
+        if (toggle === null) {
+          toggle = document.createElement('button')
+          toggle.type = 'button'
+          toggle.className = TOGGLE_ATTR
+          toggle.setAttribute(TOGGLE_ATTR, '')
+          toggle.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>'
+          toggle.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            collapsed[def.key] = !collapsed[def.key]
+            persist(def.key)
+            scheduleSync()
+          })
+          head.insertBefore(toggle, head.firstChild)
+        }
+        const list = listOf(section)
+        if (list !== null) {
+          if (collapsed[def.key] && list.style.display !== 'none') list.style.display = 'none'
+          else if (!collapsed[def.key] && list.style.display === 'none') list.style.removeProperty('display')
+        }
+        toggle.setAttribute('aria-expanded', collapsed[def.key] ? 'false' : 'true')
+        toggle.title = collapsed[def.key] ? t[def.key].expand : t[def.key].collapse
+        }
+      }
+      function strip() {
+        for (const n of Array.from(document.querySelectorAll('[' + TOGGLE_ATTR + ']'))) n.remove()
+        for (const { section } of sections()) {
+          const list = listOf(section)
+          if (list !== null && list.style.display === 'none') list.style.removeProperty('display')
+        }
+      }
+      function sync() {
+        if (disposed) return
+        apply()
+      }
+      function scheduleSync() {
+        if (disposed || queued) return
+        queued = true
+        let frame = null, timer = null
+        const run = () => {
+          if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+          if (timer !== null) clearTimeout(timer)
+          frame = null; timer = null; queued = false
+          sync()
+        }
+        if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run)
+        timer = setTimeout(run, 32)
+      }
+      function ensureStyle() {
+        if (document.getElementById(STYLE_ID) !== null) return
+        const style = document.createElement('style')
+        style.id = STYLE_ID
+        style.textContent = CSS
+        ;(document.head ?? document.documentElement).appendChild(style)
+      }
+      function present() { return sections().length > 0 }
+      function startObserver() {
+        if (typeof MutationObserver !== 'function') return
+        observer = new MutationObserver(() => { if (!disposed && present()) scheduleSync() })
+        observer.observe(document.documentElement, { childList: true, subtree: true })
+      }
+      ensureStyle()
+      readLocal()
+      loaded = true
+      startObserver()
+      scanTimer = setInterval(() => { if (!disposed && present()) sync() }, 3000)
+      scheduleSync()
+      return () => {
+        disposed = true
+        observer?.disconnect(); observer = null
+        if (scanTimer !== null) clearInterval(scanTimer); scanTimer = null
+        if (saveTimer !== null) clearTimeout(saveTimer); saveTimer = null
+        strip()
+        document.getElementById(STYLE_ID)?.remove()
+        void loaded
+      }
+      },
+    }
+    })()
+
     const recomHider = (function () {
     const STYLE_ID = 'dsh-context-recom-hider:style'
     const CSS_TAG = 'dsh-context-recom-hider/recom.css'
@@ -1444,7 +1606,7 @@ window.__ModuleLoader__.load({
       inject: [],
       apply(ctx) {
         const disposers = []
-        for (const mod of [categories, recomHider, readmeBelow]) {
+        for (const mod of [categories, recomHider, readmeBelow, connectorFold]) {
           // Fault tolerance: a sub-module may throw when its host page or
           // section is absent (e.g. recomHider when the dsh-context plugin
           // is disabled or its recommendation card never renders). One
