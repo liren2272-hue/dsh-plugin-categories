@@ -67,8 +67,11 @@ function emptyState() {
     version: SCHEMA_VERSION,
     categories: [],
     uncategorizedCollapsed: false,
+    showOfficialGroups: false,
     // 整组折叠：官方「内置」「实验性」两组各一个独立开关，与分类无关。
     collapsedGroups: {},
+    groupOrder: [],
+    filedFold: {},
   }
 }
 
@@ -90,9 +93,28 @@ export function normalize(raw) {
   if (raw.version !== SCHEMA_VERSION) return out
   if (raw.uncategorizedCollapsed === true) out.uncategorizedCollapsed = true
   // 整组折叠标志：按组 id 各存一个布尔，缺省 false。
+  if (raw.showOfficialGroups === true) out.showOfficialGroups = true
   if (raw.collapsedGroups !== null && typeof raw.collapsedGroups === 'object' && !Array.isArray(raw.collapsedGroups)) {
-    for (const key of ['basic', 'extensions']) {
-      if (raw.collapsedGroups[key] === true) out.collapsedGroups[key] = true
+    const foldMap = { basic: 'builtin', extensions: 'experimental' }
+    for (const [key, value] of Object.entries(raw.collapsedGroups)) {
+      if (value !== true || key === '') continue
+      out.collapsedGroups[foldMap[key] ?? key] = true
+    }
+  }
+  if (raw.filedFold !== null && typeof raw.filedFold === 'object' && !Array.isArray(raw.filedFold)) {
+    for (const [key, value] of Object.entries(raw.filedFold)) {
+      if (value !== true || key === '') continue
+      if (Object.keys(out.filedFold).length >= 64) break
+      out.filedFold[key] = true
+    }
+  }
+  if (Array.isArray(raw.groupOrder)) {
+    const seenGroups = new Set()
+    for (const value of raw.groupOrder) {
+      if (typeof value !== 'string' || value === '' || seenGroups.has(value)) continue
+      if (out.groupOrder.length >= 64) break
+      seenGroups.add(value)
+      out.groupOrder.push(value)
     }
   }
   const list = Array.isArray(raw.categories) ? raw.categories : []
@@ -111,15 +133,16 @@ export function normalize(raw) {
       if (typeof value !== 'string' || value === '' || packages.includes(value)) continue
       packages.push(value)
     }
-    out.categories.push({ id, name, collapsed: entry.collapsed === true, packages })
+    const icon = typeof entry.icon === 'string' ? Array.from(entry.icon).slice(0, 8).join('') : ''
+    out.categories.push({ id, name, icon, collapsed: entry.collapsed === true, packages })
   }
   // One package lives in exactly one category; the first claim wins.
   const claimed = new Set()
   for (const category of out.categories) {
     category.packages = category.packages.filter((pkg) => {
-      if (claimed.has(pkg)) return false
+      const duplicate = claimed.has(pkg)
       claimed.add(pkg)
-      return true
+      return !duplicate && pkg.indexOf('@deepseek-ai/') !== 0
     })
   }
   return out

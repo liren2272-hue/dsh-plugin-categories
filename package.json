@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-plugin-categories",
-  "version": "2.0.0",
+  "version": "2.0.3",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
